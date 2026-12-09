@@ -26,3 +26,8 @@ venv/
 .venture-studio/
 NIGHT_SHIFT_HANDOFF.md
 NIGHT_SHIFT_REPORT.md
+
+# Local maintainer continuity & decision logs (kept local, not published)
+GEMINI.md
+docs/DECISIONS.md
+docs/CONSIDERATIONS_AND_INTENT.md
