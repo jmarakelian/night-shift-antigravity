@@ -1,0 +1,11 @@
+{
+  "name": "night-shift",
+  "displayName": "The Night Shift",
+  "version": "0.1.0",
+  "description": "Autonomous 8-10 hour overnight build & verification plugin: plan-first approval, dependency-DAG piece execution, 3 parallel AI breakers + critic/Codex review loop, localhost testing, timezone-aware deterministic wrap-up, and scoped unlimited-time resume.",
+  "suggestedPrompts": [
+    "Start a Night Shift: plan and build this overnight until 6:30 AM America/New_York",
+    "Resume the Night Shift from NIGHT_SHIFT_HANDOFF.md and finish only the remaining scope",
+    "Run a Night Shift pre-flight check on this repo to verify isolation and test readiness"
+  ]
+}

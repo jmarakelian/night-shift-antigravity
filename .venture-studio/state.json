@@ -1,0 +1,9 @@
+{
+  "has_unverified_edits": false,
+  "edited_files": [
+    "/Users/josepharakelian/Desktop/Antigravity Projects/Overnight Agent System/scripts/night_shift_state.py",
+    "/Users/josepharakelian/Desktop/Antigravity Projects/Overnight Agent System/tests/test_state_and_deadline.py",
+    "/Users/josepharakelian/Desktop/Antigravity Projects/Overnight Agent System/workflows/night_shift_orchestrator.py"
+  ],
+  "last_verified_at": 1796830422
+}
