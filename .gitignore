@@ -1,5 +1,28 @@
+# Python & virtual environments
 __pycache__/
 *.pyc
+*.pyo
 .pytest_cache/
+.venv/
+venv/
+
+# OS & editor files
 .DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local & user-specific environment / secrets
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.log
+
+# Night Shift & agent runtime state
 .night-shift/
+.venture-studio/
+NIGHT_SHIFT_HANDOFF.md
+NIGHT_SHIFT_REPORT.md
