@@ -192,7 +192,7 @@ while True:
             f"- Use `python3 {scripts_dir / 'repo_search.py'} <terms>` before reading files; hard limit of 6 read/search steps before writing code/tests.\n"
             "- Keep files modular (soft 250 lines, hard 400 lines) and reuse existing helpers.\n"
             "- Work ONLY in the isolated local environment (never touch live DBs, prod, or real emails).\n"
-            "- Iterate with targeted quiet tests (preserving failure tracebacks), then run full suite before review.\n"
+            "- Iterate with targeted quiet tests (preserving failure tracebacks), then run the full suite before review (and re-run the full suite AFTER any production build like `npm run build` when server behavior depends on `dist/`).\n"
             "- If you hit an ambiguous business/pricing/legal decision, do NOT guess: return status='blocked_on_decision' with decision_question.\n"
         )
         if feedback:

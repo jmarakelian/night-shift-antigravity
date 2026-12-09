@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -245,6 +246,63 @@ class TestNightShiftState(unittest.TestCase):
         res_over = night_shift_state.evaluate_live_quota(usage_over, state)
         self.assertEqual(res_over["action"], "wrap_up")
         self.assertEqual(res_over["reason"], "relative_weekly_budget_reached")
+
+    def test_report_uses_latest_suite_count_and_gitignore_includes_venture_studio(self):
+        night_shift_state.ensure_gitignore(self.ws)
+        gi_lines = (self.ws / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn(".night-shift/", gi_lines)
+        self.assertIn(".venture-studio/", gi_lines)
+        self.assertIn(".DS_Store", gi_lines)
+
+        state = {
+            "slug": "vault",
+            "status": "wrapped_up",
+            "base_branch": "dev",
+            "branch_name": "night-shift/vault",
+            "pieces": [
+                {"id": "p1", "title": "Scaffold", "status": "completed", "tests_passed": 7, "review_rounds": 2},
+                {"id": "p4", "title": "Dashboard", "status": "completed", "tests_passed": 13, "review_rounds": 2},
+            ],
+        }
+        report = night_shift_state.render_report_md(state, "1 file changed", "abc1234")
+        self.assertIn("Latest full test suite passing: `13`", report)
+        self.assertNotIn("`20`", report)
+
+    def test_wrap_up_records_ending_quota_telemetry(self):
+        subprocess.run(["git", "init"], cwd=self.ws, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=self.ws, check=True)
+        subprocess.run(["git", "config", "user.name", "Tester"], cwd=self.ws, check=True)
+        (self.ws / "README.md").write_text("init\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.ws, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=self.ws, check=True, capture_output=True)
+        subprocess.run(["git", "branch", "-M", "main"], cwd=self.ws, check=True)
+
+        state = night_shift_state.init_session(
+            self.ws,
+            slug="telemetry",
+            pieces=[{"id": "p1", "title": "Init"}],
+            stop_time_str="06:30",
+            tz_name="UTC",
+            max_weekly_spend_fraction=0.10,
+            starting_weekly_fraction=0.78,
+        )
+        state["pieces"][0]["status"] = "completed"
+        state["pieces"][0]["tests_passed"] = 5
+        night_shift_state.save_state(self.ws, state)
+
+        mock_usage = {
+            "status": "SUCCESS",
+            "command": {"data": {"groups": [{"buckets": [{"window": "weekly", "remaining_fraction": 0.75}]}]}},
+        }
+        with patch.object(night_shift_state, "fetch_agy_usage", return_value=mock_usage):
+            night_shift_state.wrap_up(self.ws, "all_ready_pieces_processed")
+
+        saved = night_shift_state.load_state(self.ws)
+        self.assertEqual(saved["ending_weekly_fraction"], 0.75)
+        self.assertEqual(saved["weekly_spend_fraction"], 0.03)
+        handoff = (self.ws / "NIGHT_SHIFT_HANDOFF.md").read_text(encoding="utf-8")
+        self.assertIn("Weekly Quota Used", handoff)
+        self.assertIn("3.00%", handoff)
 
 
 if __name__ == "__main__":

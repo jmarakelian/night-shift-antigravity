@@ -357,11 +357,11 @@ def _extract_weekly_fraction(usage_data: Optional[Dict[str, Any]]) -> Optional[f
 
 
 def ensure_gitignore(workspace: Path) -> None:
-    """Ensure .night-shift/ and .DS_Store are ignored by git."""
+    """Ensure .night-shift/, .venture-studio/, and .DS_Store are ignored by git."""
     gi = workspace / ".gitignore"
     existing = gi.read_text(encoding="utf-8") if gi.exists() else ""
     lines = set(existing.splitlines())
-    additions = [entry for entry in (".night-shift/", ".DS_Store") if entry not in lines]
+    additions = [entry for entry in (".night-shift/", ".venture-studio/", ".DS_Store") if entry not in lines]
     if additions:
         sep = "\n" if existing and not existing.endswith("\n") else ""
         gi.write_text(existing + sep + "\n".join(additions) + "\n", encoding="utf-8")
@@ -524,6 +524,14 @@ def render_handoff_md(state: Dict[str, Any], diff_stat: str, head_sha: str) -> s
         f"- **Branch**: `{state['branch_name']}` @ `{head_sha}` (base: `{state['base_branch']}`)",
         f"- **Timezone / Stop Time**: `{state.get('timezone')}` / `{state.get('stop_time_iso') or 'none'}`",
         f"- **Agent Calls Used**: `{state.get('agent_calls_used', 0)}` / `{state.get('max_agent_calls', 0)}`",
+        *(
+            [
+                f"- **Weekly Quota Used**: `{state['weekly_spend_fraction']:.2%}` "
+                f"(remaining: `{state.get('ending_weekly_fraction', 0):.2%}`)"
+            ]
+            if state.get("weekly_spend_fraction") is not None
+            else []
+        ),
         "",
         "## Completed Pieces",
     ]
@@ -576,7 +584,7 @@ def render_report_md(state: Dict[str, Any], diff_stat: str, head_sha: str) -> st
     blocked_dep = [p for p in state["pieces"] if p["status"] == "blocked_by_dependency"]
     remaining_ready = [p for p in state["pieces"] if p["status"] in ("pending", "in_progress", "needs_human_review")]
     total = len(state["pieces"])
-    total_tests = sum(int(p.get("tests_passed", 0) or 0) for p in completed)
+    latest_tests = max((int(p.get("tests_passed", 0) or 0) for p in completed), default=0)
 
     lines = [
         f"# Night Shift Morning Report — `{state['slug']}`",
@@ -612,7 +620,7 @@ def render_report_md(state: Dict[str, Any], diff_stat: str, head_sha: str) -> st
     lines.extend([
         "",
         "## 4. Diff & Verification Summary",
-        f"- Total tests passing across completed pieces: `{total_tests}`",
+        f"- Latest full test suite passing: `{latest_tests}`",
         f"- Git diff stat (`{state['base_branch']}..HEAD`): `{diff_stat or 'no diff'}`",
         "- Live systems touched: **None** (isolated branch + fake/local environment)",
         "",
@@ -640,6 +648,17 @@ def wrap_up(workspace: Path, reason: str, active_piece_id: Optional[str] = None)
     all_done = all(p.get("status") == "completed" for p in state.get("pieces", []))
     state["status"] = "completed" if all_done else "wrapped_up"
     state["wrap_up_reason"] = reason
+
+    start_weekly = state.get("starting_weekly_fraction")
+    ending_weekly: Optional[float] = None
+    weekly_spend: Optional[float] = None
+    if start_weekly is not None:
+        ending_weekly = _extract_weekly_fraction(fetch_agy_usage(timeout_s=5.0))
+        if ending_weekly is not None:
+            weekly_spend = round(max(0.0, float(start_weekly) - ending_weekly), 6)
+            state["ending_weekly_fraction"] = ending_weekly
+            state["weekly_spend_fraction"] = weekly_spend
+
     ensure_gitignore(workspace)
     save_state(workspace, state)
 
@@ -651,11 +670,15 @@ def wrap_up(workspace: Path, reason: str, active_piece_id: Optional[str] = None)
     handoff_path.write_text(render_handoff_md(state, diff_stat, head_sha or "unknown"), encoding="utf-8")
     report_path.write_text(render_report_md(state, diff_stat, head_sha or "unknown"), encoding="utf-8")
 
+    audit_details: Dict[str, Any] = {"reason": reason, "wip_branch": wip_branch, "status": state["status"]}
+    if ending_weekly is not None:
+        audit_details["ending_weekly_fraction"] = ending_weekly
+        audit_details["weekly_spend_fraction"] = weekly_spend
     append_audit(
         workspace,
         "session_wrapped_up",
         piece_id=active_piece_id,
-        details={"reason": reason, "wip_branch": wip_branch, "status": state["status"]},
+        details=audit_details,
     )
     return {
         "status": state["status"],
