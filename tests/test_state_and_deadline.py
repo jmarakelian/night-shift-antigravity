@@ -304,6 +304,31 @@ class TestNightShiftState(unittest.TestCase):
         self.assertIn("Weekly Quota Used", handoff)
         self.assertIn("3.00%", handoff)
 
+    def test_scoped_resume_refreshes_starting_weekly_fraction(self):
+        state = night_shift_state.init_session(
+            self.ws,
+            slug="resume-quota",
+            pieces=[{"id": "p1", "title": "P1"}],
+            stop_time_str="06:30",
+            tz_name="UTC",
+            max_weekly_spend_fraction=0.10,
+            starting_weekly_fraction=0.80,
+        )
+        state["ending_weekly_fraction"] = 0.68
+        state["weekly_spend_fraction"] = 0.12
+        night_shift_state.save_state(self.ws, state)
+
+        mock_usage = {
+            "status": "SUCCESS",
+            "command": {"data": {"groups": [{"buckets": [{"window": "weekly", "remaining_fraction": 0.67}]}]}},
+        }
+        with patch.object(night_shift_state, "fetch_agy_usage", return_value=mock_usage):
+            resumed = night_shift_state.init_resume_scoped(self.ws)
+
+        self.assertEqual(resumed["starting_weekly_fraction"], 0.67)
+        self.assertNotIn("ending_weekly_fraction", resumed)
+        self.assertNotIn("weekly_spend_fraction", resumed)
+
 
 if __name__ == "__main__":
     unittest.main()

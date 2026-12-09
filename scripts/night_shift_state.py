@@ -464,6 +464,12 @@ def init_resume_scoped(
     state["stop_time_iso"] = None
     state["wrap_up_reason"] = None
     state["agent_calls_used"] = 0
+    state.pop("ending_weekly_fraction", None)
+    state.pop("weekly_spend_fraction", None)
+    if state.get("max_weekly_spend_fraction") is not None:
+        refreshed_weekly = _extract_weekly_fraction(fetch_agy_usage(timeout_s=5.0))
+        if refreshed_weekly is not None:
+            state["starting_weekly_fraction"] = refreshed_weekly
     state["locked_scope_ids"] = remaining_ids
     ensure_gitignore(workspace)
     save_state(workspace, state)

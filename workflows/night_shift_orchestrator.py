@@ -234,7 +234,8 @@ while True:
 
         ext_out = _run_external_review(pid, build_res["summary"])
         critic_res = await agent(
-            f"Review piece `{pid}` ({piece['title']}) — Round {round_idx}/{max_rounds}.\n"
+            f"Review piece `{pid}` ({piece['title']}) — Round {round_idx}/{max_rounds} in `{ws}`.\n"
+            "Before returning PASS, run the project's full test suite directly via run_command on the current worktree (including any built artifacts like `dist/`) and verify 0 failures.\n"
             f"Builder: {json.dumps(build_res)}\n"
             f"Checkers: {json.dumps(checker_reports)}\n"
             f"External CLI review:\n{ext_out}\n",
