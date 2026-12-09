@@ -1,4 +1,9 @@
+![The Night Shift](assets/banner.png)
+
 # The Night Shift (`night-shift`)
+
+[![Tests](https://github.com/jmarakelian/night-shift-antigravity/actions/workflows/tests.yml/badge.svg)](https://github.com/jmarakelian/night-shift-antigravity/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 An **Antigravity plugin** for autonomous, multi-hour (8–10h or time-boxed) software builds with plan-first approval, strict live-environment isolation, adversarial multi-agent verification, and deterministic handoffs.
 
@@ -24,6 +29,8 @@ An **Antigravity plugin** for autonomous, multi-hour (8–10h or time-boxed) sof
 ---
 
 ## Installation (Antigravity)
+
+**Prerequisites:** [Antigravity](https://antigravity.google), Python 3.10+, and `git` (`caffeinate` is used automatically when available on macOS).
 
 Clone the repository and symlink it into your Antigravity plugins directory:
 
@@ -69,6 +76,23 @@ Antigravity discovers the plugin automatically (no restart required). You can vi
    ```text
    Resume the Night Shift from NIGHT_SHIFT_HANDOFF.md and finish only the remaining scope
    ```
+
+### Example Morning Report (`NIGHT_SHIFT_REPORT.md`)
+
+```markdown
+# Night Shift Morning Report — `bookmark-vault`
+
+- **Branch:** `night-shift/bookmark-vault` (`HEAD: a4f2c19`)
+- **Status:** `wrapped_up` (cutoff reached at `06:30 America/New_York`)
+- **Latest Test Suite:** `33` passing, `0` failing
+
+| Piece | Status | Notes |
+| :--- | :--- | :--- |
+| `piece-1` Core API & DB | `completed` | Critic `PASS` after 1 round |
+| `piece-2` Billing Tier Gate | `blocked_on_decision` | Needs pricing decision (WIP quarantined to `night-shift/wip-piece-2`) |
+| `piece-3` Pro Export UI | `blocked_by_dependency` | Waiting on `piece-2` |
+| `piece-4` Full-Text Search | `completed` | Critic `PASS`, all edge/security checks clean |
+```
 
 ---
 
