@@ -4,7 +4,7 @@ description: >-
   Run an autonomous, time-boxed overnight build & verification shift ("The Night Shift").
   Use when the user gives a plain-English goal for an overnight or 8-10 hour build,
   wants a written plan to approve first, wants isolated piece-by-piece building with
-  3 AI checkers + critic/Codex review + localhost browser testing, and wants a
+  3 AI checkers + critic review + live app UX testing, and wants a
   timezone-aware stop time with a deterministic morning report and handoff.
 ---
 
@@ -27,9 +27,13 @@ Execute multi-hour autonomous builds safely, without touching live systems, and 
 2. **Greenfield / From-Scratch Repos**: If the workspace has no git repo yet, run `git init && git branch -M main` and create an initial commit (plus a `dev` branch if using `main` + `dev`) before starting. Make `piece-1` scaffold the project, test runner, and `/api/health` endpoint.
 3. **Permission Warm-Up (Before Leaving Unattended)**: Run one quick baseline command for each core prefix (`git status`, `agy usage --json`, the project test runner, and `python3 <plugin_root>/scripts/daemon_ctl.py status`) while the user is present so they can click **"Always Allow"** once and prevent overnight UI approval stalls.
 4. Create/switch to a dedicated branch from `dev` (or `main` if no `dev` exists): `git checkout -b night-shift/<slug>` (never work directly on `main`/`master`).
-2. Verify clean baseline (`git status --porcelain` is empty, baseline tests pass, isolated fake DB/mock env is active).
-3. Initialize `.night-shift/state.json` via Python (`night_shift_state.init_session(...)`).
-4. On macOS, optionally start `caffeinate -ims -w <PID>` via `scripts/daemon_ctl.py caffeinate` so the Mac stays awake overnight (display may sleep).
+5. Verify clean baseline (`git status --porcelain` is empty, baseline tests pass, isolated fake DB/mock env is active).
+6. Run deterministic pre-flight & initialize `.night-shift/state.json` via CLI:
+   ```bash
+   python3 <plugin_root>/scripts/night_shift_state.py pre-flight
+   python3 <plugin_root>/scripts/night_shift_state.py init --slug <slug> --pieces-file <pieces.json> --stop-time <HH:MM> --tz <IANA_TZ>
+   ```
+7. On macOS, optionally start `caffeinate -ims -w <PID>` via `scripts/daemon_ctl.py caffeinate` so the Mac stays awake overnight (display may sleep).
 
 ## Phase 3: Autonomous Piece-by-Piece Execution
 1. Launch `workflows/night_shift_orchestrator.py` via `run_workflow` (passing `Args={"workspace": "<ws>", "plugin_root": "<plugin_root>"}`).

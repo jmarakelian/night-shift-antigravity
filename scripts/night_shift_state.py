@@ -17,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import daemon_ctl  # noqa: E402
+import preflight  # noqa: E402
 
 
 STATE_REL = Path(".night-shift/state.json")
@@ -382,6 +383,10 @@ def init_session(
     base_branch: str = "main",
     branch_name: Optional[str] = None,
 ) -> Dict[str, Any]:
+    dag_errors = preflight.validate_dag(pieces)
+    if dag_errors:
+        raise ValueError("Invalid piece DAG: " + "; ".join(dag_errors))
+
     stop_iso = None
     if stop_time_str:
         stop_iso = parse_stop_time(stop_time_str, tz_name).isoformat()
@@ -391,20 +396,24 @@ def init_session(
 
     normalized_pieces = []
     for p in pieces:
-        normalized_pieces.append(
-            {
-                "id": p["id"],
-                "title": p["title"],
-                "depends_on": p.get("depends_on", []),
-                "status": "pending",
-                "tests_passed": 0,
-                "review_rounds": 0,
-                "decision_question": None,
-                "blocked_by": None,
-                "wip_branch": None,
-                "commit_sha": None,
-            }
-        )
+        entry: Dict[str, Any] = {
+            "id": p["id"],
+            "title": p["title"],
+            "depends_on": p.get("depends_on", []),
+            "status": "pending",
+            "tests_passed": 0,
+            "review_rounds": 0,
+            "decision_question": None,
+            "decision_resolution": None,
+            "blocked_by": None,
+            "wip_branch": None,
+            "wip_patch": None,
+            "commit_sha": None,
+        }
+        for opt_key in ("dev_server_cmd", "health_url", "port", "ui_routes"):
+            if p.get(opt_key) is not None:
+                entry[opt_key] = p[opt_key]
+        normalized_pieces.append(entry)
 
     state = {
         "version": 1,
@@ -433,20 +442,63 @@ def init_session(
     return state
 
 
+def export_wip_patch(
+    workspace: Path,
+    piece_id: str,
+    wip_branch: Optional[str],
+    max_bytes: int = 16384,
+) -> Optional[str]:
+    """Export a bounded git diff patch from `wip_branch` to `.night-shift/wip-<piece_id>.patch`."""
+    if not wip_branch:
+        return None
+    rc_ref, _ = _run_git(workspace, ["rev-parse", "--verify", wip_branch])
+    if rc_ref != 0:
+        return None
+    rc_diff, diff_out = _run_git(workspace, ["diff", f"HEAD..{wip_branch}"])
+    if rc_diff != 0 or not diff_out:
+        return None
+    patch_rel = Path(".night-shift") / f"wip-{piece_id}.patch"
+    patch_path = workspace / patch_rel
+    patch_path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = diff_out.encode("utf-8", errors="replace")
+    if len(encoded) > max_bytes:
+        patch_path.write_text(
+            encoded[:max_bytes].decode("utf-8", errors="ignore") + "\n\n... [truncated]\n",
+            encoding="utf-8",
+        )
+    else:
+        patch_path.write_text(diff_out, encoding="utf-8")
+    return str(patch_rel)
+
+
 def init_resume_scoped(
     workspace: Path,
     resolve_ids: Optional[List[str]] = None,
+    resolutions: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Transition a paused/wrapped-up shift into unlimited-time, locked-scope resume mode."""
     state = load_state(workspace)
-    resolved = set(resolve_ids or [])
+    res_map = dict(resolutions or {})
+    resolved = set(resolve_ids or []) | set(res_map.keys())
     pmap = _piece_map(state)
 
-    # First unblock explicitly resolved decision pieces
+    # First unblock explicitly resolved decision pieces and persist answers + WIP patches
     for pid in resolved:
         if pid in pmap and pmap[pid].get("status") in ("blocked_on_decision", "needs_human_review"):
             pmap[pid]["status"] = "pending"
             pmap[pid]["decision_question"] = None
+            if pid in res_map:
+                pmap[pid]["decision_resolution"] = res_map[pid]
+            wip_patch = export_wip_patch(workspace, pid, pmap[pid].get("wip_branch"))
+            if wip_patch:
+                pmap[pid]["wip_patch"] = wip_patch
+
+    # Also export WIP patches for any pending/needs_human_review pieces in remaining scope
+    for p in state.get("pieces", []):
+        if p.get("status") != "completed" and p.get("wip_branch") and not p.get("wip_patch"):
+            wip_patch = export_wip_patch(workspace, p["id"], p.get("wip_branch"))
+            if wip_patch:
+                p["wip_patch"] = wip_patch
 
     # Unblock any `blocked_by_dependency` pieces whose blockers are no longer blocked
     for p in state.get("pieces", []):
@@ -696,10 +748,66 @@ def wrap_up(workspace: Path, reason: str, active_piece_id: Optional[str] = None)
     }
 
 
+def get_status_summary(workspace: Path) -> Dict[str, Any]:
+    """Return a concise JSON-serializable status summary of the current Night Shift."""
+    state = load_state(workspace)
+    counts: Dict[str, int] = {}
+    for p in state.get("pieces", []):
+        st = p.get("status", "unknown")
+        counts[st] = counts.get(st, 0) + 1
+    return {
+        "slug": state.get("slug"),
+        "mode": state.get("mode"),
+        "status": state.get("status"),
+        "branch_name": state.get("branch_name"),
+        "stop_time_iso": state.get("stop_time_iso"),
+        "agent_calls_used": state.get("agent_calls_used", 0),
+        "counts": counts,
+        "pieces": [
+            {
+                "id": p.get("id"),
+                "title": p.get("title"),
+                "status": p.get("status"),
+                "tests_passed": p.get("tests_passed", 0),
+                "wip_branch": p.get("wip_branch"),
+            }
+            for p in state.get("pieces", [])
+        ],
+    }
+
+
+def _parse_resolutions(pairs: List[str]) -> Dict[str, str]:
+    resolutions: Dict[str, str] = {}
+    for item in pairs:
+        if "=" not in item:
+            raise ValueError(f"Invalid --resolution '{item}'; expected '<piece_id>=<answer>'")
+        pid, answer = item.split("=", 1)
+        resolutions[pid.strip()] = answer.strip()
+    return resolutions
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Night Shift deterministic state & wrap-up manager")
     parser.add_argument("--workspace", default=".", help="Workspace root directory")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_init = sub.add_parser("init", help="Initialize a new Night Shift session")
+    p_init.add_argument("--slug", required=True, help="Short slug for night-shift/<slug> branch")
+    p_init.add_argument("--pieces-file", default=None, help="JSON file containing list of pieces")
+    p_init.add_argument("--pieces-json", default=None, help="Inline JSON string of pieces")
+    p_init.add_argument("--stop-time", default=None, help="Stop time (e.g. '06:30' or ISO)")
+    p_init.add_argument("--tz", default="America/New_York", help="IANA timezone name")
+    p_init.add_argument("--wrap-up-buffer", type=int, default=10)
+    p_init.add_argument("--max-weekly-spend", type=float, default=None)
+    p_init.add_argument("--base-branch", default="main")
+    p_init.add_argument("--branch-name", default=None)
+
+    sub.add_parser("pre-flight", help="Run deterministic isolation, git, quota, and plan checks")
+    sub.add_parser("status", help="Print current Night Shift progress summary")
+    sub.add_parser("validate-plan", help="Validate DAG and docs/NIGHT_SHIFT_PLAN.md alignment")
+
+    p_abort = sub.add_parser("abort", help="Abort active shift and run deterministic wrap-up")
+    p_abort.add_argument("--active-piece", default=None)
 
     p_dl = sub.add_parser("check-deadline", help="Check deadline & 90% quota status")
     p_dl.add_argument("--now", default=None, help="Optional ISO timestamp override")
@@ -712,11 +820,56 @@ def main() -> int:
 
     p_res = sub.add_parser("init-resume", help="Switch to unlimited-time locked-scope resume")
     p_res.add_argument("--resolve", nargs="*", default=[], help="Decision piece IDs resolved by user")
+    p_res.add_argument(
+        "--resolution",
+        nargs="*",
+        default=[],
+        help="Decision answers in '<piece_id>=<answer>' format",
+    )
 
     args = parser.parse_args()
     ws = Path(args.workspace).resolve()
 
-    if args.cmd == "check-deadline":
+    if args.cmd == "init":
+        if args.pieces_file:
+            pieces = json.loads(Path(args.pieces_file).read_text(encoding="utf-8"))
+        elif args.pieces_json:
+            pieces = json.loads(args.pieces_json)
+        else:
+            raise ValueError("Provide --pieces-file or --pieces-json")
+        state = init_session(
+            ws,
+            slug=args.slug,
+            pieces=pieces,
+            stop_time_str=args.stop_time,
+            tz_name=args.tz,
+            wrap_up_buffer_minutes=args.wrap_up_buffer,
+            max_weekly_spend_fraction=args.max_weekly_spend,
+            base_branch=args.base_branch,
+            branch_name=args.branch_name,
+        )
+        print(json.dumps({"slug": state["slug"], "branch_name": state["branch_name"], "pieces": len(state["pieces"])}, indent=2))
+    elif args.cmd == "pre-flight":
+        res = preflight.run_preflight(ws)
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
+    elif args.cmd == "status":
+        print(json.dumps(get_status_summary(ws), indent=2))
+    elif args.cmd == "validate-plan":
+        state = load_state(ws)
+        pieces = state.get("pieces", [])
+        dag_errs = preflight.validate_dag(pieces)
+        plan_errs = preflight.validate_plan_alignment(ws, pieces)
+        ok = not dag_errs and not plan_errs
+        print(json.dumps({"ok": ok, "dag_errors": dag_errs, "plan_errors": plan_errs}, indent=2))
+        return 0 if ok else 1
+    elif args.cmd == "abort":
+        state = load_state(ws)
+        active = args.active_piece or next(
+            (p["id"] for p in state.get("pieces", []) if p.get("status") == "in_progress"), None
+        )
+        print(json.dumps(wrap_up(ws, "aborted_by_user", active), indent=2))
+    elif args.cmd == "check-deadline":
         state = load_state(ws)
         now_dt = datetime.fromisoformat(args.now) if args.now else None
         print(json.dumps(check_deadline(state, now_dt), indent=2))
@@ -726,7 +879,8 @@ def main() -> int:
     elif args.cmd == "wrap-up":
         print(json.dumps(wrap_up(ws, args.reason, args.active_piece), indent=2))
     elif args.cmd == "init-resume":
-        state = init_resume_scoped(ws, args.resolve)
+        res_map = _parse_resolutions(args.resolution)
+        state = init_resume_scoped(ws, args.resolve, res_map)
         print(json.dumps({"mode": state["mode"], "locked_scope_ids": state["locked_scope_ids"]}, indent=2))
     return 0
 

@@ -2,7 +2,7 @@
 
 An **Antigravity plugin** for autonomous, multi-hour (8–10h or time-boxed) software builds with plan-first approval, strict live-environment isolation, adversarial multi-agent verification, and deterministic handoffs.
 
-> **Plain-English prompt → Written Plan (approved by you) → Isolated Piece-by-Piece Build → Tests + Localhost Browser Break-Testing + 3 Parallel AI Checkers + Critic/Codex Review → Timezone-Aware Deterministic Wrap-Up & One-Page Morning Report.**
+> **Plain-English prompt → Written Plan (approved by you) → Isolated Piece-by-Piece Build → Tests + Live App UX Use-Case Testing + 3 Parallel AI Checkers + Critic Review → Timezone-Aware Deterministic Wrap-Up & One-Page Morning Report.**
 
 ---
 
@@ -14,7 +14,7 @@ An **Antigravity plugin** for autonomous, multi-hour (8–10h or time-boxed) sof
 - **Three-Tiered Verification Loop**:
   - **Zero-Token Regression Gate**: Runs your unit/integration test suite first; failing tests bounce straight back to the Builder without spending breaker/critic tokens.
   - **3 Parallel Adversarial Breakers** (Low/Flash tier, scoped to the current `git diff`): `edge`, `security`, and `ux`.
-  - **Independent Critic** (+ optional local `codex` CLI review via `scripts/external_review.sh`) looping until `PASS`, decision escalation, or circuit breaker.
+  - **Independent Critic** looping until `PASS`, decision escalation, or circuit breaker.
 - **Timezone-Aware Deadline & Live Quota Guard**:
   - Set any stop time in your timezone (e.g., `06:30 America/New_York` or `17:00 America/Los_Angeles`) with a configurable wrap-up buffer.
   - Polls `agy usage --json` for live 5-hour and weekly quota: wraps up at ≥90% weekly usage or your optional **relative weekly budget** (`max_weekly_spend_fraction`), and pauses until reset if the 5-hour window refreshes before your cutoff.
@@ -47,8 +47,8 @@ Antigravity discovers the plugin automatically (no restart required). You can vi
 ### Subagents
 - `night-shift-breaker-edge` — Boundary inputs, race conditions, and state corruption.
 - `night-shift-breaker-security` — Auth, injection, secret hygiene, and live-environment isolation.
-- `night-shift-breaker-ux` — Acceptance criteria, API/UI contracts, test quality, and >400-line file bloat.
-- `night-shift-critic` — Final severity-gated reviewer (with optional `codex` CLI integration).
+- `night-shift-breaker-ux` — Live app use-case testing, API/UI contracts, test quality, and >400-line file bloat.
+- `night-shift-critic` — Final severity-gated Antigravity reviewer.
 
 ### Always-On Hooks & Rules (Active Only During a Shift)
 - `hooks/safety_gate.py` (`PreToolUse` on `run_command`) & `hooks/deadline_watcher.py` (`PreInvocation`) only activate when `.night-shift/state.json` has `"status": "running"`.

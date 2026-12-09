@@ -56,23 +56,6 @@ def _bump_calls(state: dict, n: int = 1) -> None:
     night_shift_state.save_state(ws, state)
 
 
-def _run_external_review(piece_id: str, summary: str) -> str:
-    ext_script = scripts_dir / "external_review.sh"
-    if not ext_script.exists():
-        return "External review script not present; skipped."
-    try:
-        proc = subprocess.run(
-            ["bash", str(ext_script), piece_id, summary],
-            cwd=str(ws),
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        return (proc.stdout or proc.stderr or "").strip()[:4000]
-    except Exception as exc:
-        return f"External review skipped ({exc})"
-
-
 def _commit_green_piece(piece_id: str, title: str) -> str:
     subprocess.run(["git", "add", "-A"], cwd=str(ws), check=False)
     subprocess.run(
@@ -136,7 +119,7 @@ while True:
         log(f"Stopping loop on live quota: {wrap_reason}")
         break
     elif live_quota["action"] == "pause_until_reset":
-        daemon_ctl.stop_all(ws)
+        daemon_ctl.stop_daemons(ws)
         reset_iso = live_quota["reset_time_iso"]
         night_shift_state.append_audit(ws, "paused_for_5h_quota_reset", details={"reset_time_iso": reset_iso})
         log(f"5-hour quota at >=90% used; pausing until {reset_iso} before resuming...")
@@ -149,7 +132,12 @@ while True:
 
     piece = night_shift_state.next_ready_piece(state)
     if not piece:
-        log("No more ready pieces (all completed or blocked on decisions).")
+        has_pending = any(p.get("status") == "pending" for p in state.get("pieces", []))
+        if has_pending:
+            wrap_reason = "deadlocked_dependencies"
+            log("Stopping loop: pending pieces exist but none are ready (dependency deadlock).")
+        else:
+            log("No more ready pieces (all completed or blocked on decisions).")
         break
 
     pid = piece["id"]
@@ -195,6 +183,14 @@ while True:
             "- Iterate with targeted quiet tests (preserving failure tracebacks), then run the full suite before review (and re-run the full suite AFTER any production build like `npm run build` when server behavior depends on `dist/`).\n"
             "- If you hit an ambiguous business/pricing/legal decision, do NOT guess: return status='blocked_on_decision' with decision_question.\n"
         )
+        if piece.get("decision_resolution"):
+            builder_prompt += f"\nUser Decision Resolution (MUST follow): {piece['decision_resolution']}\n"
+        if piece.get("wip_patch") or piece.get("wip_branch"):
+            wip_info = piece.get("wip_patch") or piece.get("wip_branch")
+            builder_prompt += (
+                f"\nPrior quarantined WIP exists (`{wip_info}` / branch `{piece.get('wip_branch')}`). "
+                "Inspect it for reusable partial work, but keep only clean, tested changes.\n"
+            )
         if feedback:
             builder_prompt += f"\nFix these findings from round {round_idx - 1}:\n{feedback}\n"
 
@@ -209,21 +205,51 @@ while True:
             feedback = f"Full unit test suite failed. Fix failing tests before breaker/critic review.\nBuilder summary: {build_res['summary']}"
             continue
 
-        # Run 3 adversarial AI checkers in parallel on Low tier (flash), scoped strictly to current diff
+        # Start piece dev server if configured and not already running
+        localhost_url = piece.get("health_url") or build_res.get("localhost_url") or "none"
+        if piece.get("dev_server_cmd"):
+            try:
+                daemon_ctl.start_daemon(
+                    ws,
+                    f"piece-{pid}",
+                    piece["dev_server_cmd"],
+                    port=piece.get("port"),
+                    health_url=piece.get("health_url"),
+                )
+            except Exception as exc:
+                log(f"Dev server startup failed for {pid}: {exc}")
+
+        # Run 3 adversarial AI checkers in parallel on Low tier (flash)
         checker_specs = [
             ("night-shift-breaker-edge", f"Edge/Race Checker ({pid})"),
             ("night-shift-breaker-security", f"Security/Isolation Checker ({pid})"),
-            ("night-shift-breaker-ux", f"UX/Contract Checker ({pid})"),
+            ("night-shift-breaker-ux", f"UX/Live-App Checker ({pid})"),
         ]
-        checker_reports = await parallel(
-            checker_specs,
-            lambda spec: agent(
+
+        def _checker_prompt(spec: tuple[str, str]) -> str:
+            if spec[0] == "night-shift-breaker-ux":
+                return (
+                    f"Test piece `{pid}` ({piece['title']}) as a real user in workspace `{ws}`.\n"
+                    "Do NOT determine bugs from static code alone: actually USE the running app on "
+                    f"`{localhost_url}` (via headless browser / Playwright or live HTTP/CLI calls) to exercise "
+                    "the feature's use cases and acceptance criteria, then report back runtime findings.\n"
+                    f"Piece spec:\n{piece_plan_slice}\n"
+                    f"Builder summary: {build_res['summary']}.\n"
+                    "Report only severity-gated runtime/contract failures."
+                )
+            return (
                 f"Adversarially test and try to break piece `{pid}` ({piece['title']}) in workspace `{ws}`. "
                 "The full unit test suite already passed, so prior pieces are regression-verified. "
                 "Inspect ONLY the current piece's `git diff` and new files. "
                 f"Builder summary: {build_res['summary']}. "
-                f"Localhost URL (if any): {build_res.get('localhost_url', 'none')}. "
-                "Report only severity-gated failures.",
+                f"Localhost URL (if any): {localhost_url}. "
+                "Report only severity-gated failures."
+            )
+
+        checker_reports = await parallel(
+            checker_specs,
+            lambda spec: agent(
+                _checker_prompt(spec),
                 schema=CHECKER_SCHEMA,
                 type_name=spec[0],
                 role=spec[1],
@@ -232,13 +258,11 @@ while True:
         )
         _bump_calls(state, 3)
 
-        ext_out = _run_external_review(pid, build_res["summary"])
         critic_res = await agent(
             f"Review piece `{pid}` ({piece['title']}) — Round {round_idx}/{max_rounds} in `{ws}`.\n"
             "Before returning PASS, run the project's full test suite directly via run_command on the current worktree (including any built artifacts like `dist/`) and verify 0 failures.\n"
             f"Builder: {json.dumps(build_res)}\n"
-            f"Checkers: {json.dumps(checker_reports)}\n"
-            f"External CLI review:\n{ext_out}\n",
+            f"Checkers: {json.dumps(checker_reports)}\n",
             schema=CRITIC_SCHEMA,
             type_name="night-shift-critic",
             role=f"Critic {pid} R{round_idx}",
@@ -287,7 +311,7 @@ while True:
             prev_blocker_fp = cur_blocker_fp
             feedback = f"Critic: {critic_res.get('required_fixes', critic_res['summary'])}\nCheckers: {json.dumps(checker_reports)}"
 
-    daemon_ctl.stop_all(ws)
+    daemon_ctl.stop_daemons(ws)
 
     if passed:
         sha = _commit_green_piece(pid, piece["title"])

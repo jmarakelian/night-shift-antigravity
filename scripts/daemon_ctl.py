@@ -176,20 +176,27 @@ def stop_daemon(workspace: Path, name: str) -> bool:
     return stopped
 
 
-def stop_all(workspace: Path) -> Dict[str, Any]:
+def stop_daemons(workspace: Path) -> Dict[str, Any]:
+    """Stop all tracked daemons while preserving `caffeinate_pid`."""
     data = load_daemons(workspace)
     results: List[Dict[str, Any]] = []
     for entry in data.get("daemons", []):
         ok = _kill_pgid_or_pid(entry["pid"], entry.get("pgid"))
         results.append({"name": entry.get("name"), "pid": entry.get("pid"), "stopped": ok})
+    save_daemons(workspace, {"daemons": [], "caffeinate_pid": data.get("caffeinate_pid")})
+    return {"daemons_stopped": results, "caffeinate_preserved": data.get("caffeinate_pid") is not None}
 
+
+def stop_all(workspace: Path) -> Dict[str, Any]:
+    res = stop_daemons(workspace)
+    data = load_daemons(workspace)
     caff_pid = data.get("caffeinate_pid")
     caff_stopped = True
     if caff_pid:
         caff_stopped = _kill_pgid_or_pid(int(caff_pid), None, grace_s=1.0)
 
     save_daemons(workspace, {"daemons": [], "caffeinate_pid": None})
-    return {"daemons_stopped": results, "caffeinate_stopped": caff_stopped}
+    return {"daemons_stopped": res["daemons_stopped"], "caffeinate_stopped": caff_stopped}
 
 
 def start_caffeinate(workspace: Path, watch_pid: Optional[int] = None) -> Optional[int]:
@@ -226,6 +233,7 @@ def main() -> int:
     p_stop = sub.add_parser("stop", help="Stop a named daemon")
     p_stop.add_argument("--name", required=True)
 
+    sub.add_parser("stop-daemons", help="Stop all tracked daemons (keep caffeinate alive)")
     sub.add_parser("stop-all", help="Stop all tracked daemons and caffeinate")
     sub.add_parser("status", help="Show tracked daemons")
 
@@ -242,6 +250,9 @@ def main() -> int:
         ok = stop_daemon(ws, args.name)
         print(json.dumps({"name": args.name, "stopped": ok}))
         return 0 if ok else 1
+    elif args.cmd == "stop-daemons":
+        res = stop_daemons(ws)
+        print(json.dumps(res, indent=2))
     elif args.cmd == "stop-all":
         res = stop_all(ws)
         print(json.dumps(res, indent=2))
