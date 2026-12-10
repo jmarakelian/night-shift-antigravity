@@ -2,6 +2,7 @@
   "name": "night-shift",
   "displayName": "The Night Shift",
   "version": "0.1.0",
+  "logo": "assets/logo.png",
   "description": "Autonomous 8-10 hour overnight build & verification plugin: plan-first approval, dependency-DAG piece execution, 3 parallel AI breakers + critic review loop, live app UX testing, timezone-aware deterministic wrap-up, and scoped unlimited-time resume.",
   "suggestedPrompts": [
     "Start a Night Shift: plan and build this overnight until 6:30 AM America/New_York",
